@@ -19,6 +19,7 @@ class ServerDialHandler:
     def __init__(self, dial_driver, server_config):
         self.dial_driver = dial_driver
         self.server_config = server_config
+        self.upload_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'upload')
 
         # Communication timeout
         cfg = self.server_config.get_server_config()
@@ -101,13 +102,29 @@ class ServerDialHandler:
             self.dial_set_easing_dial(dial['uid'], step=dial_step, period=dial_period)
             self.dial_set_easing_backlight(dial['uid'], step=backlight_step, period=backlight_period)
 
+    def _resolve_image_path(self, image_file):
+        if os.path.isabs(image_file) and os.path.exists(image_file):
+            return image_file
+
+        filepath = os.path.join(self.upload_dir, image_file)
+        if os.path.exists(filepath):
+            return filepath
+
+        blank = os.path.join(self.upload_dir, 'img_blank')
+        if os.path.exists(blank):
+            logger.warning(f"Image '{image_file}' not found, falling back to blank image.")
+            return blank
+
+        logger.error(f"Image '{image_file}' not found and no blank fallback exists.")
+        return None
+
     def _check_upload_for_dial_image(self, dial_uid):
         filename = f'img_{dial_uid}'
-        filepath = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'upload', filename)
+        filepath = os.path.join(self.upload_dir, filename)
         if os.path.exists(filepath):
-            return filename
+            return filepath
 
-        return 'img_blank'
+        return os.path.join(self.upload_dir, 'img_blank')
 
     # TODO: Update to send multiple/all dial values in one go instead one-by-one
     def _periodic_update_dial_values(self):
@@ -143,11 +160,18 @@ class ServerDialHandler:
         updated = 0
         for _, dial in self.dials.items():
             if dial['image_changed']:
-                logger.debug("Updating images")
-                self.dial_driver.update_display(device=dial['index'], imageFile=dial['image_file'])
-                dial['update_deadline'] = time() + self.communication_timeout
-                dial['image_changed'] = False
-                updated = updated+1
+                image_path = self._resolve_image_path(dial['image_file'])
+                if image_path is None:
+                    logger.error(f"Skipping image update for dial {dial['uid']}: image file not found.")
+                    continue
+
+                logger.debug(f"Updating image for dial {dial['uid']} from {image_path}")
+                if self.dial_driver.update_display(device=dial['index'], imageFile=image_path):
+                    dial['update_deadline'] = time() + self.communication_timeout
+                    dial['image_changed'] = False
+                    updated = updated+1
+                else:
+                    logger.error(f"Image update failed for dial {dial['uid']}, will retry.")
         return updated
 
     def _periodic_keep_alive(self):
@@ -276,8 +300,13 @@ class ServerDialHandler:
             logger.error(f"Dial {dial_uid} does not exist in dial list.")
             return False
 
-        logger.debug(f"Queueing dial {dial_uid} background image to {image_file}")
-        self.dials[dial_uid]['image_file'] = image_file
+        image_path = self._resolve_image_path(image_file)
+        if image_path is None:
+            logger.error(f"Dial {dial_uid} image file '{image_file}' does not exist.")
+            return False
+
+        logger.debug(f"Queueing dial {dial_uid} background image to {image_path}")
+        self.dials[dial_uid]['image_file'] = image_path
         self.dials[dial_uid]['image_changed'] = True
         return True
 

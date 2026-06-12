@@ -358,11 +358,18 @@ class DialSerialDriver(SerialHardware):
             return False
 
         img_data = self.img_to_binary(img_filepath, True)
+        if not img_data:
+            logger.error(f"File '{img_filepath}' produced no image data.")
+            return False
         return self.display_send_image_data(device, img_data)
 
     def display_send_image_data(self, device, imageData):
         logger.debug(f"@display_send_image_data(device={device}, imageData={imageData})")
         device = self._verify_device(device)
+
+        if not imageData:
+            logger.error("Empty image data, aborting display update.")
+            return False
 
         # chunkSize = self._get_max_packet_size()
         chunkSize = 1000 # 1000 bytes at a time
@@ -455,16 +462,27 @@ class DialSerialDriver(SerialHardware):
         logger.debug(f"@update_display(device={device})")
         device = self._verify_device(device)
 
+        if imageData is None and imageFile is not None:
+            if not os.path.exists(imageFile):
+                logger.error(f"Image file '{imageFile}' does not exist, aborting display update.")
+                return False
+            imageData = self.img_to_binary(imageFile, True)
+            if not imageData:
+                logger.error(f"Image file '{imageFile}' produced no image data, aborting display update.")
+                return False
+        elif imageData is None:
+            raise ValueError("Image data and ImageFile can't both be none!")
+
         self.dial_display_clear(device, True)
         self.dial_display_goto_xy(device, 0, 0)
 
-        if imageData is not None:
-            self.display_send_image_data(device, imageData)
-        elif imageFile is not None:
-            self.display_send_image(device, imageFile)
-        else:
-            raise ValueError("Image data and ImageFile can't both be none!")
-        self.dial_display_show(device)
+        if not self.display_send_image_data(device, imageData):
+            logger.error(f"Image transfer failed for device {device}; skipping show to avoid blank screen.")
+            return False
+
+        if not self.dial_display_show(device):
+            logger.error(f"Failed to show image on device {device}.")
+            return False
         return True
 
 
