@@ -152,7 +152,7 @@ class Device_Set_Image(BaseHandler):
     def post(self, dial_uid):
         get_force = self.get_argument('force', False)
 
-        force_img_update = bool(get_force is True)
+        force_img_update = str(get_force).lower() in ('true', '1', 'yes')
 
         logger.debug(f"Request:SET_IMAGE - Device:{dial_uid}")
 
